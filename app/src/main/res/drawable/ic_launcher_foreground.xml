@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist overlapping photo cards symbol -->
+    <path
+        android:fillColor="#EADDFF"
+        android:pathData="M34,34 L66,30 C69.3,29.6 72.3,31.9 72.7,35.2 L76.7,67.2 C77.1,70.5 74.8,73.5 71.5,73.9 L39.5,77.9 C36.2,78.3 33.2,76 32.8,72.7 L28.8,40.7 C28.4,37.4 30.7,34.4 34,34 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,36 L72,36 C75.3,36 78,38.7 78,42 L78,72 C78,75.3 75.3,78 72,78 L36,78 C32.7,78 30,75.3 30,72 L30,42 C30,38.7 32.7,36 36,36 Z" />
+    <path
+        android:fillColor="#6750A4"
+        android:pathData="M36,68 L47,55 L56,64 L62,58 L72,68 Z" />
+    <path
+        android:fillColor="#F5B841"
+        android:pathData="M62,46 A4,4 0 1,1 70,46 A4,4 0 1,1 62,46 Z" />
+</vector>

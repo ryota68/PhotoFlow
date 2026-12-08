@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhotoFlow</string>
+    <string name="app_tagline">直覺滑動，輕鬆整理每一張珍貴回憶</string>
+
+    <!-- Navigation & Screen Titles -->
+    <string name="nav_dashboard">首頁</string>
+    <string name="nav_organize">開始整理</string>
+    <string name="nav_all_photos">所有照片</string>
+    <string name="nav_favorites">收藏照片</string>
+    <string name="nav_albums">相簿管理</string>
+    <string name="nav_trash">暫存垃圾桶</string>
+    <string name="nav_similar">相似照片</string>
+    <string name="nav_settings">設定</string>
+    <string name="cd_back">返回</string>
+</resources>
