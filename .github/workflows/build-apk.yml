@@ -20,13 +20,16 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: 'gradle'
 
-      - name: Set up Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Build APK
-        run: |
-          ./gradlew assembleDebug
+        run: ./gradlew assembleDebug
+        env:
+          # 有時候需要明確指定一些環境變數來確保 sdkmanager 能正確執行
+          ANDROID_HOME: /usr/local/lib/android/sdk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
