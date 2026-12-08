@@ -23,13 +23,10 @@ jobs:
           cache: 'gradle'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: gradle/gradle-build-action@v2
 
       - name: Build APK
         run: ./gradlew assembleDebug
-        env:
-          # 有時候需要明確指定一些環境變數來確保 sdkmanager 能正確執行
-          ANDROID_HOME: /usr/local/lib/android/sdk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
