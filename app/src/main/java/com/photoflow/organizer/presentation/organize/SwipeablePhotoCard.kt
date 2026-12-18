@@ -300,7 +300,7 @@ fun SwipeablePhotoCard(
                         .background(overlaySpec.color.copy(alpha = 0.28f * progressRatio)),
                     contentAlignment = Alignment.Center
                 ) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = true,
                         enter = fadeIn(),
                         exit = fadeOut()
