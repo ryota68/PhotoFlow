@@ -3,20 +3,26 @@ package com.photoflow.organizer.data.media
 import android.app.RecoverableSecurityException
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.IntentSender
 import android.database.Cursor
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import com.photoflow.organizer.data.entity.PhotoEntity
 import com.photoflow.organizer.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 
 sealed interface LegacyDeleteOutcome {
     data object Deleted : LegacyDeleteOutcome
@@ -255,5 +261,143 @@ class MediaStoreDataSource @Inject constructor(
             }.getOrDefault(false)
             !exists
         }
+    }
+
+    /**
+     * Copies a photo into the device's Pictures/PhotoFlow/<folderName> folder via MediaStore.
+     * Returns the newly created [PhotoEntity] if successful, or null on failure.
+     */
+    suspend fun copyPhotoToDeviceFolder(
+        sourceUri: Uri,
+        fileName: String,
+        mimeType: String,
+        dateTaken: Long,
+        folderName: String
+    ): PhotoEntity? = withContext(ioDispatcher) {
+        val safeFolder = sanitizeFolderName(folderName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            copyPhotoApi29Plus(sourceUri, fileName, mimeType, dateTaken, safeFolder)
+        } else {
+            copyPhotoLegacyPre29(sourceUri, fileName, safeFolder)
+        }
+    }
+
+    fun sanitizeFolderName(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .trim('.')
+        return cleaned.ifBlank { "PhotoFlowAlbum" }
+    }
+
+    private fun copyPhotoApi29Plus(
+        sourceUri: Uri,
+        fileName: String,
+        mimeType: String,
+        dateTaken: Long,
+        safeFolder: String
+    ): PhotoEntity? {
+        val relativePath = "${Environment.DIRECTORY_PICTURES}/PhotoFlow/$safeFolder"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType.ifBlank { "image/jpeg" })
+            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+            if (dateTaken > 0L) {
+                put(MediaStore.Images.Media.DATE_TAKEN, dateTaken)
+            }
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+
+        val destUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return null
+
+        val copied = runCatching {
+            contentResolver.openInputStream(sourceUri)?.use { input ->
+                contentResolver.openOutputStream(destUri)?.use { output ->
+                    input.copyTo(output, bufferSize = 16 * 1024)
+                } ?: error("Cannot open destination output stream")
+            } ?: error("Cannot open source input stream")
+        }.isSuccess
+
+        if (!copied) {
+            runCatching { contentResolver.delete(destUri, null, null) }
+            return null
+        }
+
+        val publishValues = ContentValues().apply {
+            put(MediaStore.Images.Media.IS_PENDING, 0)
+        }
+        contentResolver.update(destUri, publishValues, null, null)
+        return queryPhotoByUri(destUri)
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun copyPhotoLegacyPre29(
+        sourceUri: Uri,
+        fileName: String,
+        safeFolder: String
+    ): PhotoEntity? {
+        val picturesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+        val targetDir = File(picturesRoot, "PhotoFlow/$safeFolder")
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            return null
+        }
+
+        val targetFile = resolveUniqueFile(targetDir, fileName)
+        val copied = runCatching {
+            contentResolver.openInputStream(sourceUri)?.use { input ->
+                targetFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 16 * 1024)
+                }
+            } ?: error("Cannot open source input stream")
+        }.isSuccess
+
+        if (!copied) {
+            targetFile.delete()
+            return null
+        }
+
+        val scannedUri = scanFileBlocking(targetFile.absolutePath) ?: return null
+        return queryPhotoByUri(scannedUri)
+    }
+
+    private fun resolveUniqueFile(directory: File, fileName: String): File {
+        val initial = File(directory, fileName)
+        if (!initial.exists()) return initial
+        val dotIndex = fileName.lastIndexOf('.')
+        val base = if (dotIndex > 0) fileName.substring(0, dotIndex) else fileName
+        val ext = if (dotIndex > 0) fileName.substring(dotIndex) else ""
+        var counter = 1
+        while (true) {
+            val candidate = File(directory, "${base}_$counter$ext")
+            if (!candidate.exists()) return candidate
+            counter++
+        }
+    }
+
+    private suspend fun scanFileBlocking(path: String): Uri? =
+        suspendCancellableCoroutine { cont ->
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(path),
+                null
+            ) { _, uri ->
+                if (cont.isActive) {
+                    cont.resume(uri)
+                }
+            }
+        }
+
+    private fun queryPhotoByUri(uri: Uri): PhotoEntity? {
+        val now = System.currentTimeMillis()
+        return runCatching {
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.toPhotoEntity(CursorIndices.from(cursor), now)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
     }
 }

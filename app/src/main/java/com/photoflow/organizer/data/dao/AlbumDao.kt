@@ -78,6 +78,17 @@ interface AlbumDao {
     )
     fun observePhotosInAlbum(albumId: Long): Flow<List<PhotoEntity>>
 
+    @Query(
+        """
+        SELECT p.*
+        FROM photos p
+        INNER JOIN photo_album_cross_ref r ON p.id = r.photoId
+        WHERE r.albumId = :albumId AND p.isTrashed = 0
+        ORDER BY p.dateTaken DESC, p.id DESC
+        """
+    )
+    suspend fun getPhotosInAlbumOnce(albumId: Long): List<PhotoEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPhotoAlbumCrossRefs(refs: List<PhotoAlbumCrossRef>)
 

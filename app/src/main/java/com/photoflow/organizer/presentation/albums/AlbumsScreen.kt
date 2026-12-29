@@ -1,5 +1,10 @@
 package com.photoflow.organizer.presentation.albums
 
+import android.Manifest
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -57,8 +63,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
+import com.photoflow.organizer.data.media.MediaPermissionHelper
 import com.photoflow.organizer.domain.model.Album
 import com.photoflow.organizer.domain.model.AlbumSourceType
+import com.photoflow.organizer.domain.repository.AlbumExportMode
+import com.photoflow.organizer.presentation.components.ExportAlbumDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,8 +77,33 @@ fun AlbumsScreen(
     modifier: Modifier = Modifier,
     viewModel: AlbumsViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingExportModeAfterPerm by remember { mutableStateOf<AlbumExportMode?>(null) }
+
+    val legacyWritePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val mode = pendingExportModeAfterPerm
+        pendingExportModeAfterPerm = null
+        if (granted && mode != null) {
+            viewModel.exportAlbumToDevice(mode)
+        } else {
+            viewModel.dismissExportDialog()
+        }
+    }
+
+    val osDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onOsDeleteOriginalResult(resultOk = result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(uiState.pendingMoveDeleteRequest) {
+        val request = uiState.pendingMoveDeleteRequest ?: return@LaunchedEffect
+        osDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+    }
 
     LaunchedEffect(uiState.message) {
         val msg = uiState.message ?: return@LaunchedEffect
@@ -100,77 +134,87 @@ fun AlbumsScreen(
             }
         }
     ) { padding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(padding)
         ) {
-            item {
-                SectionHeader(
-                    title = "App 虛擬相簿",
-                    description = "可自由建立、更名與刪除，僅記錄於 App 資料庫，不會搬移或複製手機原圖。"
-                )
+            if (uiState.isExporting) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            if (uiState.virtualAlbums.isEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 item {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "尚未建立任何虛擬相簿，點擊右下角「+」即可建立。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                    SectionHeader(
+                        title = "App 虛擬相簿",
+                        description = "整理時先快速虛擬分類，完成後可從選單「寫入手機實體資料夾」（自由選擇複製或搬移）。"
+                    )
+                }
+
+                if (uiState.virtualAlbums.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "尚未建立任何虛擬相簿，點擊右下角「+」或在整理畫面直接新增。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(uiState.virtualAlbums, key = { "virtual_${it.id}" }) { album ->
+                        AlbumRowCard(
+                            album = album,
+                            onClick = { onOpenAlbumDetail(album) },
+                            onExportToDevice = { viewModel.openExportDialog(album) },
+                            onRename = { viewModel.openRenameDialog(album) },
+                            onDelete = { viewModel.openDeleteDialog(album) }
                         )
                     }
                 }
-            } else {
-                items(uiState.virtualAlbums, key = { "virtual_${it.id}" }) { album ->
-                    AlbumRowCard(
-                        album = album,
-                        onClick = { onOpenAlbumDetail(album) },
-                        onRename = { viewModel.openRenameDialog(album) },
-                        onDelete = { viewModel.openDeleteDialog(album) }
+
+                item {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SectionHeader(
+                        title = "手機實際媒體相簿",
+                        description = "反映手機現有資料夾（唯讀檢視，未經系統授權不會修改或搬移原始照片）。"
                     )
                 }
-            }
 
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                SectionHeader(
-                    title = "手機實際媒體相簿",
-                    description = "反映手機現有資料夾（唯讀檢視，未經系統授權不會修改或搬移原始照片）。"
-                )
-            }
-
-            if (uiState.deviceAlbums.isEmpty()) {
-                item {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "尚無可讀取的手機媒體相簿。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                if (uiState.deviceAlbums.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "尚無可讀取的手機媒體相簿。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(uiState.deviceAlbums, key = { "device_${it.id}" }) { album ->
+                        AlbumRowCard(
+                            album = album,
+                            onClick = { onOpenAlbumDetail(album) },
+                            onExportToDevice = null,
+                            onRename = null,
+                            onDelete = null
                         )
                     }
-                }
-            } else {
-                items(uiState.deviceAlbums, key = { "device_${it.id}" }) { album ->
-                    AlbumRowCard(
-                        album = album,
-                        onClick = { onOpenAlbumDetail(album) },
-                        onRename = null,
-                        onDelete = null
-                    )
                 }
             }
         }
@@ -215,6 +259,22 @@ fun AlbumsScreen(
             }
         )
     }
+
+    uiState.exportTarget?.let { target ->
+        ExportAlbumDialog(
+            albumName = target.name,
+            photoCount = target.photoCount,
+            onSelectMode = { mode ->
+                if (MediaPermissionHelper.needsLegacyWritePermissionForExport(context)) {
+                    pendingExportModeAfterPerm = mode
+                    legacyWritePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    viewModel.exportAlbumToDevice(mode)
+                }
+            },
+            onDismiss = { viewModel.dismissExportDialog() }
+        )
+    }
 }
 
 @Composable
@@ -238,6 +298,7 @@ private fun SectionHeader(title: String, description: String) {
 private fun AlbumRowCard(
     album: Album,
     onClick: () -> Unit,
+    onExportToDevice: (() -> Unit)?,
     onRename: (() -> Unit)?,
     onDelete: (() -> Unit)?
 ) {
@@ -311,7 +372,9 @@ private fun AlbumRowCard(
                 )
             }
 
-            if (album.sourceType == AlbumSourceType.VIRTUAL && (onRename != null || onDelete != null)) {
+            if (album.sourceType == AlbumSourceType.VIRTUAL &&
+                (onExportToDevice != null || onRename != null || onDelete != null)
+            ) {
                 Box {
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "相簿選項")
@@ -320,6 +383,15 @@ private fun AlbumRowCard(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        if (onExportToDevice != null) {
+                            DropdownMenuItem(
+                                text = { Text("寫入手機實體資料夾") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onExportToDevice()
+                                }
+                            )
+                        }
                         if (onRename != null) {
                             DropdownMenuItem(
                                 text = { Text("修改名稱") },

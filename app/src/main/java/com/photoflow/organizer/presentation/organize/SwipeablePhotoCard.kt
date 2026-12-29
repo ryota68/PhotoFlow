@@ -3,8 +3,8 @@ package com.photoflow.organizer.presentation.organize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Card
@@ -54,23 +51,26 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Size
 import com.photoflow.organizer.domain.model.Photo
 import com.photoflow.organizer.presentation.theme.PhotoFlowThemeExtras
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
-enum class SwipeDirection {
-    UP,
-    DOWN,
-    LEFT,
-    RIGHT
+enum class VerticalSwipeAction {
+    UP_TRASH,
+    DOWN_FAVORITE
 }
 
+/**
+ * Photo card designed to live inside a HorizontalPager:
+ * - Horizontal swiping is handled natively by HorizontalPager with zero animation delay.
+ * - Vertical dragging handles Up = Trash and Down = Favorite.
+ * - Bounded Coil target size (1600px) + no crossfade ensures instant display from preload cache.
+ */
 @Composable
 fun SwipeablePhotoCard(
     photo: Photo,
@@ -78,10 +78,9 @@ fun SwipeablePhotoCard(
     swipeAnimationEnabled: Boolean,
     onSwipeUpTrash: () -> Unit,
     onSwipeDownFavorite: () -> Unit,
-    onSwipeLeftNext: () -> Unit,
-    onSwipeRightPrevious: () -> Unit,
     onTapFullscreen: () -> Unit,
     onLongPressDetails: () -> Unit,
+    onZoomStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -89,58 +88,43 @@ fun SwipeablePhotoCard(
     val scope = rememberCoroutineScope()
     val semanticColors = PhotoFlowThemeExtras.colors
 
-    val baseThresholdPx = with(density) { 120.dp.toPx() }
+    val baseThresholdPx = with(density) { 110.dp.toPx() }
     val triggerThresholdPx = (baseThresholdPx / swipeSensitivity.coerceIn(0.5f, 1.5f))
 
-    val cardOffset = remember(photo.id) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val verticalOffset = remember(photo.id) { Animatable(0f) }
     var zoomScale by remember(photo.id) { mutableFloatStateOf(1f) }
     var zoomPan by remember(photo.id) { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(photo.id) {
-        cardOffset.snapTo(Offset.Zero)
+        verticalOffset.snapTo(0f)
         zoomScale = 1f
         zoomPan = Offset.Zero
+        onZoomStateChanged(false)
     }
 
-    val currentOffset = cardOffset.value
-    val activeDirection = remember(currentOffset, triggerThresholdPx) {
+    val currentY = verticalOffset.value
+    val activeDirection = remember(currentY) {
         when {
-            abs(currentOffset.y) > abs(currentOffset.x) && currentOffset.y < -24f -> SwipeDirection.UP
-            abs(currentOffset.y) > abs(currentOffset.x) && currentOffset.y > 24f -> SwipeDirection.DOWN
-            abs(currentOffset.x) > abs(currentOffset.y) && currentOffset.x < -24f -> SwipeDirection.LEFT
-            abs(currentOffset.x) > abs(currentOffset.y) && currentOffset.x > 24f -> SwipeDirection.RIGHT
+            currentY < -20f -> VerticalSwipeAction.UP_TRASH
+            currentY > 20f -> VerticalSwipeAction.DOWN_FAVORITE
             else -> null
         }
     }
 
-    val dominantDistance = when (activeDirection) {
-        SwipeDirection.UP, SwipeDirection.DOWN -> abs(currentOffset.y)
-        SwipeDirection.LEFT, SwipeDirection.RIGHT -> abs(currentOffset.x)
-        null -> 0f
-    }
-    val isThresholdReached = dominantDistance >= triggerThresholdPx
-    val progressRatio = (dominantDistance / triggerThresholdPx).coerceIn(0f, 1f)
+    val distance = abs(currentY)
+    val isThresholdReached = distance >= triggerThresholdPx
+    val progressRatio = (distance / triggerThresholdPx).coerceIn(0f, 1f)
 
     val overlaySpec = when (activeDirection) {
-        SwipeDirection.UP -> OverlaySpec(
+        VerticalSwipeAction.UP_TRASH -> OverlaySpec(
             color = semanticColors.trash,
             icon = Icons.Rounded.DeleteOutline,
             label = if (isThresholdReached) "放開移至垃圾桶" else "上滑移至垃圾桶"
         )
-        SwipeDirection.DOWN -> OverlaySpec(
+        VerticalSwipeAction.DOWN_FAVORITE -> OverlaySpec(
             color = semanticColors.favorite,
             icon = Icons.Rounded.Favorite,
             label = if (isThresholdReached) "放開加入收藏" else "下滑加入收藏"
-        )
-        SwipeDirection.LEFT -> OverlaySpec(
-            color = MaterialTheme.colorScheme.primary,
-            icon = Icons.AutoMirrored.Rounded.ArrowForward,
-            label = if (isThresholdReached) "放開切換下一張" else "左滑下一張"
-        )
-        SwipeDirection.RIGHT -> OverlaySpec(
-            color = MaterialTheme.colorScheme.secondary,
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            label = if (isThresholdReached) "放開返回上一張" else "右滑上一張"
         )
         null -> null
     }
@@ -149,9 +133,7 @@ fun SwipeablePhotoCard(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                translationX = currentOffset.x
-                translationY = currentOffset.y
-                rotationZ = (currentOffset.x / 35f).coerceIn(-12f, 12f)
+                translationY = currentY
             }
             .pointerInput(photo.id) {
                 detectTapGestures(
@@ -164,8 +146,10 @@ fun SwipeablePhotoCard(
                         if (zoomScale > 1.05f) {
                             zoomScale = 1f
                             zoomPan = Offset.Zero
+                            onZoomStateChanged(false)
                         } else {
                             zoomScale = 2.2f
+                            onZoomStateChanged(true)
                         }
                     },
                     onLongPress = { onLongPressDetails() }
@@ -174,9 +158,10 @@ fun SwipeablePhotoCard(
             .pointerInput(photo.id, swipeSensitivity, swipeAnimationEnabled) {
                 val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var isDraggingCard = false
-                    var totalMove = 0f
+                    awaitFirstDown(requireUnconsumed = false)
+                    var lockedVertical = false
+                    var totalDx = 0f
+                    var totalDy = 0f
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -188,9 +173,11 @@ fun SwipeablePhotoCard(
                             val panChange = event.calculatePan()
                             val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
                             zoomScale = nextScale
-                            zoomPan = if (nextScale > 1.02f) zoomPan + panChange else Offset.Zero
-                            if (cardOffset.value != Offset.Zero) {
-                                scope.launch { cardOffset.snapTo(Offset.Zero) }
+                            val isZoomed = nextScale > 1.02f
+                            onZoomStateChanged(isZoomed)
+                            zoomPan = if (isZoomed) zoomPan + panChange else Offset.Zero
+                            if (verticalOffset.value != 0f) {
+                                scope.launch { verticalOffset.snapTo(0f) }
                             }
                             event.changes.forEach { it.consume() }
                         } else {
@@ -200,67 +187,57 @@ fun SwipeablePhotoCard(
                                 zoomPan += delta
                                 change.consume()
                             } else {
-                                totalMove += delta.getDistance()
-                                if (isDraggingCard || totalMove > touchSlop) {
-                                    isDraggingCard = true
+                                totalDx += delta.x
+                                totalDy += delta.y
+
+                                // Only lock vertical gesture when movement is clearly vertical;
+                                // horizontal movement passes straight through to HorizontalPager.
+                                if (!lockedVertical && abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f) {
+                                    lockedVertical = true
+                                }
+
+                                if (lockedVertical) {
                                     change.consume()
-                                    val target = cardOffset.value + delta
-                                    scope.launch { cardOffset.snapTo(target) }
+                                    val nextY = verticalOffset.value + delta.y
+                                    scope.launch { verticalOffset.snapTo(nextY) }
                                 }
                             }
                         }
                     }
 
-                    if (zoomScale <= 1.02f && isDraggingCard) {
-                        val endOffset = cardOffset.value
-                        val absX = abs(endOffset.x)
-                        val absY = abs(endOffset.y)
-                        val springSpec = spring<Offset>(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-
+                    if (zoomScale <= 1.02f && lockedVertical) {
+                        val endY = verticalOffset.value
                         scope.launch {
                             when {
-                                absY >= absX && endOffset.y <= -triggerThresholdPx -> {
+                                endY <= -triggerThresholdPx -> {
                                     if (swipeAnimationEnabled) {
-                                        cardOffset.animateTo(Offset(0f, -900f), springSpec)
+                                        verticalOffset.animateTo(-600f, tween(durationMillis = 120))
                                     }
                                     onSwipeUpTrash()
-                                    cardOffset.snapTo(Offset.Zero)
+                                    verticalOffset.snapTo(0f)
                                 }
-                                absY >= absX && endOffset.y >= triggerThresholdPx -> {
+                                endY >= triggerThresholdPx -> {
                                     if (swipeAnimationEnabled) {
-                                        cardOffset.animateTo(Offset(0f, 900f), springSpec)
+                                        verticalOffset.animateTo(600f, tween(durationMillis = 120))
                                     }
                                     onSwipeDownFavorite()
-                                    cardOffset.snapTo(Offset.Zero)
-                                }
-                                absX > absY && endOffset.x <= -triggerThresholdPx -> {
-                                    if (swipeAnimationEnabled) {
-                                        cardOffset.animateTo(Offset(-900f, 0f), springSpec)
-                                    }
-                                    onSwipeLeftNext()
-                                    cardOffset.snapTo(Offset.Zero)
-                                }
-                                absX > absY && endOffset.x >= triggerThresholdPx -> {
-                                    if (swipeAnimationEnabled) {
-                                        cardOffset.animateTo(Offset(900f, 0f), springSpec)
-                                    }
-                                    onSwipeRightPrevious()
-                                    cardOffset.snapTo(Offset.Zero)
+                                    verticalOffset.snapTo(0f)
                                 }
                                 else -> {
                                     if (swipeAnimationEnabled) {
-                                        cardOffset.animateTo(Offset.Zero, springSpec)
+                                        verticalOffset.animateTo(
+                                            0f,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessHigh
+                                            )
+                                        )
                                     } else {
-                                        cardOffset.snapTo(Offset.Zero)
+                                        verticalOffset.snapTo(0f)
                                     }
                                 }
                             }
                         }
-                    } else if (down.pressed && zoomScale <= 1.02f && cardOffset.value != Offset.Zero) {
-                        scope.launch { cardOffset.snapTo(Offset.Zero) }
                     }
                 }
             },
@@ -268,7 +245,7 @@ fun SwipeablePhotoCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Box(
             modifier = Modifier
@@ -279,7 +256,8 @@ fun SwipeablePhotoCard(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(photo.uri)
-                    .crossfade(true)
+                    .size(Size(1600, 1600))
+                    .crossfade(false)
                     .build(),
                 contentDescription = photo.fileName,
                 contentScale = ContentScale.Fit,
@@ -300,10 +278,10 @@ fun SwipeablePhotoCard(
                         .background(overlaySpec.color.copy(alpha = 0.28f * progressRatio)),
                     contentAlignment = Alignment.Center
                 ) {
-                    androidx.compose.animation.AnimatedVisibility(
+                    AnimatedVisibility(
                         visible = true,
-                        enter = fadeIn(),
-                        exit = fadeOut()
+                        enter = fadeIn(tween(80)),
+                        exit = fadeOut(tween(80))
                     ) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),

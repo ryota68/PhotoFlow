@@ -122,6 +122,29 @@ class OrganizeViewModelTest {
         }
     }
 
+    @Test
+    fun pageSelection_avoidsDbWrites_andQuickFolderShortcut_autoAdvances() = runTest {
+        coEvery { organizeRepository.togglePhotoAlbum(any(), any()) } returns true
+        val vm = createViewModel()
+
+        vm.uiState.test {
+            awaitItem()
+            advanceUntilIdle()
+
+            vm.onPageSelected(1)
+            advanceUntilIdle()
+            assertEquals(20L, expectMostRecentItem().currentPhoto?.id)
+            coVerify(exactly = 0) { organizeRepository.markReviewedOnSwipeNext(any()) }
+
+            vm.onQuickFolderShortcutClick(albumId = 7L, albumName = "旅遊")
+            advanceUntilIdle()
+            coVerify(exactly = 1) { organizeRepository.togglePhotoAlbum(20L, 7L) }
+            assertEquals(30L, expectMostRecentItem().currentPhoto?.id)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private fun createViewModel(startPhotoId: Long = -1L): OrganizeViewModel {
         return OrganizeViewModel(
             savedStateHandle = SavedStateHandle(mapOf("startPhotoId" to startPhotoId)),

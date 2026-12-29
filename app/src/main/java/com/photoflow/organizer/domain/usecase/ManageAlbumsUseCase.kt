@@ -1,5 +1,8 @@
 package com.photoflow.organizer.domain.usecase
 
+import com.photoflow.organizer.domain.model.Photo
+import com.photoflow.organizer.domain.repository.AlbumExportMode
+import com.photoflow.organizer.domain.repository.AlbumExportStepResult
 import com.photoflow.organizer.domain.repository.AlbumRepository
 import com.photoflow.organizer.domain.repository.OrganizeRepository
 import javax.inject.Inject
@@ -28,4 +31,28 @@ class ManageAlbumsUseCase @Inject constructor(
 
     suspend fun moveToTrashBatch(photoIds: List<Long>) =
         organizeRepository.moveToTrashBatch(photoIds)
+
+    suspend fun exportAlbumToDevice(
+        albumId: Long,
+        albumName: String,
+        mode: AlbumExportMode
+    ): AlbumExportStepResult =
+        albumRepository.exportVirtualAlbumToDevice(albumId, albumName, mode)
+
+    suspend fun finalizeMoveToDevice(
+        pendingOriginalPhotos: List<Photo>,
+        totalCopiedCount: Int,
+        failedCopyCount: Int,
+        targetFolderDisplay: String,
+        isBatchApi30Plus: Boolean,
+        resultOk: Boolean
+    ): AlbumExportStepResult =
+        albumRepository.finalizeMoveToDeviceAfterIntentSender(
+            pendingOriginalPhotos = pendingOriginalPhotos,
+            totalCopiedCount = totalCopiedCount,
+            failedCopyCount = failedCopyCount,
+            targetFolderDisplay = targetFolderDisplay,
+            isBatchApi30Plus = isBatchApi30Plus,
+            resultOk = resultOk
+        )
 }

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.photoflow.organizer.domain.model.Album
 import com.photoflow.organizer.domain.model.AlbumSourceType
 import com.photoflow.organizer.domain.model.Photo
+import com.photoflow.organizer.domain.repository.AlbumExportMode
+import com.photoflow.organizer.domain.repository.AlbumExportStepResult
 import com.photoflow.organizer.domain.repository.AlbumRepository
 import com.photoflow.organizer.domain.repository.PhotoRepository
 import com.photoflow.organizer.domain.usecase.ManageAlbumsUseCase
@@ -32,6 +34,9 @@ data class AlbumDetailUiState(
     val showAlbumPicker: Boolean = false,
     val showAddPhotosSheet: Boolean = false,
     val addCandidateSelectedIds: Set<Long> = emptySet(),
+    val showExportDialog: Boolean = false,
+    val isExporting: Boolean = false,
+    val pendingMoveDeleteRequest: PendingMoveOriginalDeleteRequest? = null,
     val message: String? = null
 )
 
@@ -206,6 +211,74 @@ class AlbumDetailViewModel @Inject constructor(
                     addCandidateSelectedIds = emptySet(),
                     message = "已加入 ${ids.size} 張照片至「$albumName」"
                 )
+            }
+        }
+    }
+
+    fun setShowExportDialog(show: Boolean) {
+        if (show && uiState.value.photos.isEmpty()) {
+            localState.update { it.copy(message = "「$albumName」目前沒有照片可匯出") }
+            return
+        }
+        localState.update { it.copy(showExportDialog = show) }
+    }
+
+    fun exportToDeviceFolder(mode: AlbumExportMode) {
+        if (sourceType != AlbumSourceType.VIRTUAL) return
+        localState.update { it.copy(showExportDialog = false, isExporting = true) }
+        viewModelScope.launch {
+            val result = manageAlbumsUseCase.exportAlbumToDevice(
+                albumId = albumId,
+                albumName = albumName,
+                mode = mode
+            )
+            handleExportStepResult(result, mode)
+        }
+    }
+
+    fun onOsDeleteOriginalResult(resultOk: Boolean) {
+        val pending = localState.value.pendingMoveDeleteRequest ?: return
+        localState.update { it.copy(pendingMoveDeleteRequest = null, isExporting = true) }
+        viewModelScope.launch {
+            val result = manageAlbumsUseCase.finalizeMoveToDevice(
+                pendingOriginalPhotos = pending.pendingOriginalPhotos,
+                totalCopiedCount = pending.totalCopiedCount,
+                failedCopyCount = pending.failedCopyCount,
+                targetFolderDisplay = pending.targetFolderDisplay,
+                isBatchApi30Plus = pending.isBatchApi30Plus,
+                resultOk = resultOk
+            )
+            handleExportStepResult(result, AlbumExportMode.MOVE)
+        }
+    }
+
+    private fun handleExportStepResult(
+        result: AlbumExportStepResult,
+        mode: AlbumExportMode
+    ) {
+        when (result) {
+            is AlbumExportStepResult.LaunchDeleteOriginalIntentSender -> {
+                localState.update {
+                    it.copy(
+                        isExporting = false,
+                        pendingMoveDeleteRequest = PendingMoveOriginalDeleteRequest(
+                            intentSender = result.intentSender,
+                            pendingOriginalPhotos = result.pendingOriginalPhotos,
+                            totalCopiedCount = result.totalCopiedCount,
+                            failedCopyCount = result.failedCopyCount,
+                            targetFolderDisplay = result.targetFolderDisplay,
+                            isBatchApi30Plus = result.isBatchApi30Plus
+                        )
+                    )
+                }
+            }
+            is AlbumExportStepResult.Completed -> {
+                localState.update {
+                    it.copy(
+                        isExporting = false,
+                        message = formatExportResultMessage(result, mode)
+                    )
+                }
             }
         }
     }

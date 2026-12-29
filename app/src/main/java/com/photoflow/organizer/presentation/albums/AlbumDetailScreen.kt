@@ -1,5 +1,10 @@
 package com.photoflow.organizer.presentation.albums
 
+import android.Manifest
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,12 +20,14 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -34,14 +41,20 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.photoflow.organizer.data.media.MediaPermissionHelper
 import com.photoflow.organizer.domain.model.AlbumSourceType
+import com.photoflow.organizer.domain.repository.AlbumExportMode
 import com.photoflow.organizer.presentation.components.AlbumPickerBottomSheet
+import com.photoflow.organizer.presentation.components.ExportAlbumDialog
 import com.photoflow.organizer.presentation.components.FullscreenPhotoViewer
 import com.photoflow.organizer.presentation.components.PhotoGrid
 import com.photoflow.organizer.presentation.theme.PhotoFlowThemeExtras
@@ -54,9 +67,34 @@ fun AlbumDetailScreen(
     modifier: Modifier = Modifier,
     viewModel: AlbumDetailViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val semanticColors = PhotoFlowThemeExtras.colors
+    var pendingExportModeAfterPerm by remember { mutableStateOf<AlbumExportMode?>(null) }
+
+    val legacyWritePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val mode = pendingExportModeAfterPerm
+        pendingExportModeAfterPerm = null
+        if (granted && mode != null) {
+            viewModel.exportToDeviceFolder(mode)
+        } else {
+            viewModel.setShowExportDialog(false)
+        }
+    }
+
+    val osDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onOsDeleteOriginalResult(resultOk = result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(uiState.pendingMoveDeleteRequest) {
+        val request = uiState.pendingMoveDeleteRequest ?: return@LaunchedEffect
+        osDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+    }
 
     LaunchedEffect(uiState.message) {
         val msg = uiState.message ?: return@LaunchedEffect
@@ -105,6 +143,12 @@ fun AlbumDetailScreen(
                 },
                 actions = {
                     if (uiState.sourceType == AlbumSourceType.VIRTUAL && !uiState.selectionMode) {
+                        IconButton(onClick = { viewModel.setShowExportDialog(true) }) {
+                            Icon(
+                                Icons.Rounded.DriveFileMove,
+                                contentDescription = "寫入手機實體資料夾"
+                            )
+                        }
                         IconButton(onClick = { viewModel.setShowAddPhotosSheet(true) }) {
                             Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "加入照片")
                         }
@@ -164,34 +208,42 @@ fun AlbumDetailScreen(
             }
         }
     ) { padding ->
-        if (uiState.photos.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("此相簿目前沒有照片", style = MaterialTheme.typography.titleMedium)
-                    if (uiState.sourceType == AlbumSourceType.VIRTUAL) {
-                        TextButton(
-                            onClick = { viewModel.setShowAddPhotosSheet(true) },
-                            modifier = Modifier.padding(top = 8.dp)
-                        ) {
-                            Text("選擇照片加入此相簿")
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (uiState.isExporting) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            if (uiState.photos.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("此相簿目前沒有照片", style = MaterialTheme.typography.titleMedium)
+                        if (uiState.sourceType == AlbumSourceType.VIRTUAL) {
+                            TextButton(
+                                onClick = { viewModel.setShowAddPhotosSheet(true) },
+                                modifier = Modifier.padding(top = 8.dp)
+                            ) {
+                                Text("選擇照片加入此相簿")
+                            }
                         }
                     }
                 }
+            } else {
+                PhotoGrid(
+                    photos = uiState.photos,
+                    selectedIds = uiState.selectedIds,
+                    selectionMode = uiState.selectionMode,
+                    onPhotoClick = { viewModel.onPhotoClick(it) },
+                    onPhotoLongClick = { viewModel.onPhotoLongClick(it) },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-        } else {
-            PhotoGrid(
-                photos = uiState.photos,
-                selectedIds = uiState.selectedIds,
-                selectionMode = uiState.selectionMode,
-                onPhotoClick = { viewModel.onPhotoClick(it) },
-                onPhotoLongClick = { viewModel.onPhotoLongClick(it) },
-                modifier = Modifier.padding(padding)
-            )
         }
     }
 
@@ -203,6 +255,22 @@ fun AlbumDetailScreen(
                 viewModel.dismissPreview()
                 onStartOrganizeFromPhoto(photo.id)
             }
+        )
+    }
+
+    if (uiState.showExportDialog) {
+        ExportAlbumDialog(
+            albumName = uiState.albumName,
+            photoCount = uiState.photos.size,
+            onSelectMode = { mode ->
+                if (MediaPermissionHelper.needsLegacyWritePermissionForExport(context)) {
+                    pendingExportModeAfterPerm = mode
+                    legacyWritePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    viewModel.exportToDeviceFolder(mode)
+                }
+            },
+            onDismiss = { viewModel.setShowExportDialog(false) }
         )
     }
 

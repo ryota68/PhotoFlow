@@ -92,6 +92,11 @@ object MediaPermissionHelper {
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    fun needsLegacyWritePermissionForExport(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            !isGranted(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+
     private fun isGranted(context: Context, permission: String): Boolean {
         return ContextCompat.checkSelfPermission(context, permission) ==
             PackageManager.PERMISSION_GRANTED

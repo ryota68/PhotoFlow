@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -133,6 +132,24 @@ class OrganizeViewModel @Inject constructor(
         return local.currentIndex.coerceIn(0, photos.lastIndex)
     }
 
+    /**
+     * Pure in-memory index update when user swipes HorizontalPager left/right,
+     * avoiding blocking SQLite writes during rapid browsing.
+     */
+    fun onPageSelected(index: Int) {
+        val photos = uiState.value.photos
+        if (photos.isEmpty()) return
+        val clamped = index.coerceIn(0, photos.lastIndex)
+        if (clamped == localState.value.currentIndex && localState.value.initialPhotoApplied) return
+        localState.update {
+            it.copy(
+                currentIndex = clamped,
+                initialPhotoApplied = true,
+                isCompletedSession = false
+            )
+        }
+    }
+
     fun onSwipeUpTrash() {
         val state = uiState.value
         val photo = state.currentPhoto ?: return
@@ -169,15 +186,10 @@ class OrganizeViewModel @Inject constructor(
         }
     }
 
-    fun onNextPhoto(markAsReviewed: Boolean = true) {
+    fun onNextPhoto() {
         val state = uiState.value
-        val photo = state.currentPhoto ?: return
-        viewModelScope.launch {
-            if (markAsReviewed) {
-                swipeOrganizePhotoUseCase.markReviewed(photo.id)
-            }
-            advanceToNext(state, message = null)
-        }
+        if (state.photos.isEmpty()) return
+        advanceToNext(state, message = null)
     }
 
     fun onPreviousPhoto() {
@@ -196,6 +208,30 @@ class OrganizeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Quick one-tap folder classification:
+     * - If photo is not yet in the folder: adds it and immediately advances to next photo.
+     * - If photo is already in the folder: removes it from that folder without skipping.
+     */
+    fun onQuickFolderShortcutClick(albumId: Long, albumName: String) {
+        val state = uiState.value
+        val photo = state.currentPhoto ?: return
+        val alreadyInAlbum = albumId in state.currentPhotoAlbumIds
+        viewModelScope.launch {
+            val added = swipeOrganizePhotoUseCase.toggleAlbum(photo.id, albumId)
+            if (added && !alreadyInAlbum) {
+                advanceToNext(state, message = "已分類至「$albumName」")
+            } else {
+                localState.update {
+                    it.copy(
+                        initialPhotoApplied = true,
+                        statusBannerMessage = if (added) "已分類至「$albumName」" else "已從「$albumName」移出"
+                    )
+                }
+            }
+        }
+    }
+
     fun onUndoLastAction() {
         viewModelScope.launch {
             val undone = undoLastActionUseCase() ?: return@launch
@@ -203,7 +239,7 @@ class OrganizeViewModel @Inject constructor(
                 ActionType.FAVORITE -> "已復原加入收藏"
                 ActionType.UNFAVORITE -> "已復原取消收藏"
                 ActionType.TRASH -> "已從垃圾桶復原照片"
-                ActionType.ADD_TO_ALBUM, ActionType.REMOVE_FROM_ALBUM -> "已復原相簿分類"
+                ActionType.ADD_TO_ALBUM, ActionType.REMOVE_FROM_ALBUM -> "已復原資料夾分類"
                 ActionType.RESTORE -> "已復原狀態"
                 ActionType.SKIP -> "已回到上一筆狀態"
             }
@@ -230,22 +266,29 @@ class OrganizeViewModel @Inject constructor(
             localState.update {
                 it.copy(
                     initialPhotoApplied = true,
-                    statusBannerMessage = if (added) "已加入相簿" else "已從相簿移除"
+                    statusBannerMessage = if (added) "已加入資料夾" else "已從資料夾移除"
                 )
             }
         }
     }
 
-    fun onCreateAlbumAndAdd(name: String) {
-        val photo = uiState.value.currentPhoto ?: return
+    fun onCreateAlbumAndAdd(name: String, autoAdvance: Boolean = false) {
+        val state = uiState.value
+        val photo = state.currentPhoto ?: return
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val newId = albumRepository.createVirtualAlbum(name, coverPhotoUri = photo.uri)
+            val newId = albumRepository.createVirtualAlbum(trimmed, coverPhotoUri = photo.uri)
             swipeOrganizePhotoUseCase.toggleAlbum(photo.id, newId)
-            localState.update {
-                it.copy(
-                    initialPhotoApplied = true,
-                    statusBannerMessage = "已建立「$name」並加入照片"
-                )
+            if (autoAdvance) {
+                advanceToNext(state, message = "已建立「$trimmed」並歸類照片")
+            } else {
+                localState.update {
+                    it.copy(
+                        initialPhotoApplied = true,
+                        statusBannerMessage = "已建立「$trimmed」並加入照片"
+                    )
+                }
             }
         }
     }
