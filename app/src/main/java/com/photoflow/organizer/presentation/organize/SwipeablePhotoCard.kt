@@ -1,12 +1,9 @@
 package com.photoflow.organizer.presentation.organize
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -278,36 +275,30 @@ fun SwipeablePhotoCard(
                         .background(overlaySpec.color.copy(alpha = 0.28f * progressRatio)),
                     contentAlignment = Alignment.Center
                 ) {
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = fadeIn(tween(80)),
-                        exit = fadeOut(tween(80))
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = overlaySpec.color.copy(
+                            alpha = if (isThresholdReached) 0.95f else 0.78f
+                        ),
+                        shadowElevation = 6.dp
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = overlaySpec.color.copy(
-                                alpha = if (isThresholdReached) 0.95f else 0.78f
-                            ),
-                            shadowElevation = 6.dp
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = overlaySpec.icon,
-                                    contentDescription = overlaySpec.label,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = overlaySpec.label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White
-                                )
-                            }
+                            Icon(
+                                imageVector = overlaySpec.icon,
+                                contentDescription = overlaySpec.label,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = overlaySpec.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
                         }
                     }
                 }
